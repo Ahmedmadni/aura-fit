@@ -17,3 +17,4 @@
 - Site-specific Android builds verify the published shell and PWA manifest before assembly and export only the APK checksum and public signing certificate alongside the debug APK, so device testing and domain verification use real build evidence.
 - Digital Asset Links must use the certificate extracted from the delivered APK and identify debug-only trust in the handoff; rebuild certificates can differ, so never claim domain verification before publishing and device validation.
 - PWA installation saves the credential-free public shell and its same-origin immutable JS/CSS dependency graph before activation, so a first offline reload does not depend on assets fetched after worker control.
+- Android emulator smoke uses the shared, tested DevTools transport with bounded connection/command waits and disconnect cleanup, so a dead WebView produces diagnostics instead of hanging the job.

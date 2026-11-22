@@ -11,6 +11,7 @@
 import assert from "node:assert/strict";
 import { execFileSync, spawnSync } from "node:child_process";
 import { mkdirSync, writeFileSync } from "node:fs";
+import { DevTools } from "./android-devtools.mjs";
 
 const APK = process.argv[2] || "android-offline/app/build/outputs/apk/debug/app-debug.apk";
 const PACKAGE = "com.aurafit.offline";
@@ -30,47 +31,6 @@ function inspectLog() {
     return execFileSync("adb", ["logcat","-d","-t","400","-s","chromium:E","AndroidRuntime:E"],
       { encoding:"utf8", timeout: 30_000 }).slice(-4000);
   } catch { return "(no logcat)"; }
-}
-
-class DevTools {
-  constructor(url) { this.url = url; this.nextId = 0; this.pending = new Map(); }
-  async open() {
-    this.ws = new WebSocket(this.url);
-    await new Promise((resolve,reject) => {
-      this.ws.addEventListener("open", resolve, { once:true });
-      this.ws.addEventListener("error", reject, { once:true });
-    });
-    this.ws.addEventListener("message", event => {
-      let result;
-      try { result = JSON.parse(String(event.data)); } catch { return; }
-      if (!result.id) return;
-      const pending = this.pending.get(result.id);
-      if (!pending) return;
-      this.pending.delete(result.id);
-      if (result.error) pending.reject(new Error(result.error.message));
-      else pending.resolve(result.result || {});
-    });
-    await this.call("Runtime.enable");
-    await this.call("Page.enable");
-  }
-  call(method, params = {}) {
-    const id = ++this.nextId;
-    return new Promise((resolve,reject) => {
-      this.pending.set(id, {resolve,reject});
-      this.ws.send(JSON.stringify({id,method,params}));
-    });
-  }
-  async js(expression) {
-    const result = await this.call("Runtime.evaluate", {
-      expression, returnByValue:true, awaitPromise:true,
-    });
-    if (result.exceptionDetails) {
-      throw new Error("Android WebView JS exception: " +
-        JSON.stringify(result.exceptionDetails).slice(0,850));
-    }
-    return result.result?.value;
-  }
-  close() { try { this.ws.close(); } catch {} }
 }
 
 async function waitFor(check, label, attempts = 85, every = 150) {
@@ -116,7 +76,8 @@ async function connectWebView() {
               endpoint.hostname = "127.0.0.1";
               endpoint.port = String(PORT);
               const client = new DevTools(endpoint.href);
-              await client.open();
+              try { await client.open(); }
+              catch (error) { client.close(); throw error; }
               return client;
             }
           }

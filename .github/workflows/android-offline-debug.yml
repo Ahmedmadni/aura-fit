@@ -14,6 +14,8 @@ on:
       - 'scripts/prepare-android-exercise-media.mjs'
       - 'scripts/validate-android-offline-media.mjs'
       - 'scripts/android-emulator-offline-smoke.mjs'
+      - 'scripts/android-devtools.mjs'
+      - 'scripts/android-devtools.test.mjs'
       - 'scripts/gradle-retry-429.sh'
       - 'src/data/exercise-media-map.json'
       - 'src/data/workout-guide-manifest.json'
@@ -31,6 +33,8 @@ on:
       - 'scripts/prepare-android-exercise-media.mjs'
       - 'scripts/validate-android-offline-media.mjs'
       - 'scripts/android-emulator-offline-smoke.mjs'
+      - 'scripts/android-devtools.mjs'
+      - 'scripts/android-devtools.test.mjs'
       - 'scripts/gradle-retry-429.sh'
       - 'src/data/exercise-media-map.json'
       - 'src/data/workout-guide-manifest.json'
@@ -170,6 +174,8 @@ jobs:
       - uses: actions/setup-node@v4
         with:
           node-version: '24'
+      - name: Verify emulator connection timeout and disconnect handling
+        run: node --test scripts/android-devtools.test.mjs
       - uses: actions/download-artifact@v4
         with:
           name: aura-fit-offline-android-debug
