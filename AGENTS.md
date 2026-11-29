@@ -18,3 +18,4 @@
 - Digital Asset Links must use the certificate extracted from the delivered APK and identify debug-only trust in the handoff; rebuild certificates can differ, so never claim domain verification before publishing and device validation.
 - PWA installation saves the credential-free public shell and its same-origin immutable JS/CSS dependency graph before activation, so a first offline reload does not depend on assets fetched after worker control.
 - Android emulator smoke uses the shared, tested DevTools transport with bounded connection/command waits and disconnect cleanup, so a dead WebView produces diagnostics instead of hanging the job.
+- Generated exercise videos live in src/lib/exercise-videos.ts keyed by current catalog slug and take priority over GIF/frames; why: one exact clip per exercise, frames stay the fallback.

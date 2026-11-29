@@ -14,6 +14,7 @@ import {
   type LocalMotionKind,
 } from "@/lib/local-exercise-videos";
 import { AnimatedAthlete } from "./athlete-animated";
+import { getExerciseVideo } from "@/lib/exercise-videos";
 
 type Pose =
   | "push-up"
@@ -59,6 +60,16 @@ export function ExerciseMediaPlayer({
     url: string; kind: LocalMotionKind;
   } | null>(null);
   const [localMotionFailed, setLocalMotionFailed] = useState(false);
+  const generatedVideo = getExerciseVideo(exercise?.id);
+  const [generatedFailed, setGeneratedFailed] = useState(false);
+  const generatedRef = useRef<HTMLVideoElement | null>(null);
+  useEffect(() => setGeneratedFailed(false), [generatedVideo]);
+  useEffect(() => {
+    const video = generatedRef.current;
+    if (!video) return;
+    if (running) void video.play().catch(() => {});
+    else video.pause();
+  }, [running, generatedVideo]);
   const videoRef = useRef<HTMLVideoElement | null>(null);
 
   useEffect(() => {
@@ -198,6 +209,31 @@ export function ExerciseMediaPlayer({
         <div className="pointer-events-none absolute inset-x-2 bottom-2 rounded-lg border border-primary/30 bg-background/90 px-2 py-1 text-center text-[10px] font-semibold text-primary">
           حركة اختيرت وحُفظت محليًا لهذا التمرين
         </div>
+      </div>
+    );
+  }
+
+  if (generatedVideo && !generatedFailed) {
+    return (
+      <div
+        className="relative overflow-hidden rounded-3xl border border-primary/20 bg-background"
+        style={containerStyle}
+        data-exercise-media-mode="generated-video"
+      >
+        <video
+          ref={generatedRef}
+          key={generatedVideo}
+          src={generatedVideo}
+          muted
+          loop
+          playsInline
+          autoPlay={running}
+          controls={allowFrameReview}
+          preload="metadata"
+          aria-label={"فيديو توضيحي لتمرين " + (exercise?.latin ?? "")}
+          onError={() => setGeneratedFailed(true)}
+          className="size-full object-cover"
+        />
       </div>
     );
   }
