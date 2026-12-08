@@ -420,13 +420,33 @@ async function run() {
       "restore panel ready on Android after deleting local GIF",65,200);
 
     function parsePickerNodes(xml) {
-      return [...xml.matchAll(/<node\b[^>]*>/g)].map(([tag])=>{
-        const get=(field)=>tag.match(new RegExp(field+'="([^"]*)"'))?.[1]||"";
-        const bounds=get("bounds").match(/^\[(\d+),(\d+)\]\[(\d+),(\d+)\]$/);
-        return {text:get("text"),description:get("content-desc"),
-          resource:get("resource-id"),visible:get("enabled")!=="false",
-          bounds:bounds?.slice(1).map(Number)};
-      }).filter(n=>n.visible&&n.bounds);
+      const nodes=[], stack=[];
+      for (const [tag] of xml.matchAll(/<\/?node\b[^>]*>/g)) {
+        if (tag.startsWith("</")) { stack.pop(); continue; }
+        const get=(field)=>tag.match(new RegExp('(?:^|\\s)'+field+'="([^"]*)"'))?.[1]||"";
+        const bounds=get("bounds").match(/^\[(\d+),(\d+)\]\[(\d+),(\d+)\]$/)?.slice(1).map(Number);
+        const usable=bounds && bounds[2]>bounds[0] && bounds[3]>bounds[1];
+        const node={text:get("text"),description:get("content-desc"),resource:get("resource-id"),
+          packageName:get("package"),visible:get("enabled")==="true"&&!!usable,
+          clickable:get("clickable")==="true",bounds,parent:stack.at(-1)};
+        nodes.push(node);
+        if (!tag.endsWith("/>")) stack.push(node);
+      }
+      return nodes.filter(node=>node.visible);
+    }
+    function findNativeArchiveTarget(nodes) {
+      const native=node=>/\b[\w.]+\.documentsui$/i.test(node.packageName);
+      const targets=new Map();
+      for (const label of nodes) {
+        if (!native(label) || !/aura-fit-complete-/.test(label.text+" "+label.description)) continue;
+        for (let target=label;target && native(target);target=target.parent) {
+          if (!target.visible || !target.clickable) continue;
+          targets.set(target.bounds.join(","),target);
+          break;
+        }
+      }
+      assert(targets.size<=1,"Native DocumentsUI exposes ambiguous backup tile targets");
+      return targets.values().next().value;
     }
     function tapPickerNode(node) {
       const [x1,y1,x2,y2]=node.bounds;
@@ -468,7 +488,7 @@ async function run() {
       adb("shell","uiautomator","dump","/sdcard/aura-restore-picker.xml");
       lastPicker=adb("shell","cat","/sdcard/aura-restore-picker.xml");
       const nodes=parsePickerNodes(lastPicker);
-      const found=nodes.find(n=>(n.text+" "+n.description).includes("aura-fit-complete-"));
+      const found=findNativeArchiveTarget(nodes);
       if(found) {tapPickerNode(found);openedFile=true;break;}
       const downloads=nodes.find(n=>/^Downloads$|^التنزيلات$|^Download$/.test(n.text||n.description));
       const showRoots=nodes.find(n=>/Show roots|Browse|تصفح|إظهار/.test(n.description+" "+n.text));
@@ -479,7 +499,11 @@ async function run() {
     }
     assert(openedFile,"Native Android picker did not expose verified exported backup: "+lastPicker.slice(-1400));
 
-    console.log("Sent native touch to the exported backup entry; waiting for validated restore preview.");
+    await waitFor(() => {
+      const activity=adb("shell","dumpsys","activity","activities");
+      return /^\s*(?:topResumedActivity|mResumedActivity)[=:][^\r\n]*\bcom\.aurafit\.offline\/(?:com\.aurafit\.offline)?\.OfflineActivity\b/m.test(activity);
+    },"AuraFit resumed after selecting the native backup document tile",40,200);
+    console.log("Native DocumentsUI returned to AuraFit after the document tile tap; checking validated preview.");
     await waitFor(async()=> {
       const status=await cdp.js("(() => {const panel=document.querySelector('[data-testid=full-offline-backup]');"+
         "const preview=document.querySelector('[data-testid=full-backup-preview]');"+
