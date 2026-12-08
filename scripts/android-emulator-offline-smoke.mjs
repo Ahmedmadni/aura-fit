@@ -217,6 +217,28 @@ async function run() {
         "tx.objectStore('motions').put({exerciseId:'bench-press',kind:'gif',blob:gif,"+
         "fileName:'bench-press.gif',storedAt:Date.now()});"+
         "tx.oncomplete=ok;tx.onerror=()=>bad(tx.error)});db.close();return true;})()");
+      // Chromium batches DOM Storage writes. The in-memory setItem above
+      // and the independent IndexedDB transaction do not prove that the
+      // v1 sentinel reached disk. Prove both survive a separate v1 restart
+      // before invoking the package manager for the upgrade.
+      await sleep(6000);
+      cdp.close();
+      adb("shell","am","force-stop",PACKAGE);
+      assert(/versionCode=10001(?:\s|$)/.test(adb("shell","dumpsys","package",PACKAGE)),
+        "Unexpected package version before establishing v1 restart baseline");
+      cdp=await openApp();
+      await waitFor(async()=>await cdp.js(
+        "document.readyState === 'complete' && window.__AURA_EMBEDDED_ANDROID__ === true"),
+        "unchanged v10001 startup after pre-upgrade restart");
+      await waitFor(async()=>await cdp.js(
+        "localStorage.getItem('aura.qa.upgrade-data') === 'preserved'"),
+        "pre-upgrade v10001 baseline: synthetic localStorage must survive restart",75,200);
+      await cdp.js("location.hash = '#/exercise/bench-press'; true");
+      await waitFor(async()=>await cdp.js(
+        "(() => {const p=document.querySelector('[data-exercise-media-mode=local-gif]');"+
+        "const img=p?.querySelector('img');return !!(img?.complete && img?.naturalWidth>0);})()"),
+        "pre-upgrade v10001 baseline: synthetic IndexedDB GIF must survive restart",75,200);
+      console.log("PASS: v10001 restart persisted both synthetic fixtures before package upgrade.");
       cdp.close();
       adb("shell","am","force-stop",PACKAGE);
       const installed = adb("install","-r",v2);
