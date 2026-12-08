@@ -255,6 +255,11 @@ async function run() {
     await waitFor(async()=>await cdp.js(
       "Boolean(document.querySelector('[data-testid=full-offline-backup]'))"),
       "full archive export panel on real Android WebView",55,200);
+    const recorderReady=await cdp.js("(() => {window.__auraCancelOutcome=null;"+
+      "window.addEventListener('aura-offline-archive-save-result',event=>{"+
+      "const {status,bytes}=event.detail||{};window.__auraCancelOutcome={status,bytes}},{once:true});"+
+      "return true})()");
+    assert(recorderReady,"Could not observe the native cancellation result");
     const exported = await cdp.js("(() => {const scope=document.querySelector('[data-testid=full-offline-backup]');" +
       "const b=[...scope.querySelectorAll('button')].find(x=>x.innerText.includes('تصدير نسخة كاملة'));" +
       "if (!b) return false;b.click();return true})()");
@@ -276,7 +281,21 @@ async function run() {
     const notCompleted = await cdp.js(
       "document.querySelector('[data-testid=full-offline-backup]')?.innerText.includes('اكتمل حفظ الحزمة')");
     assert(!notCompleted,"False-positive archive success was shown before SAF completed");
+    // A resumed activity is not necessarily the current input window. Do
+    // not deliver Back until the system file chooser actually owns focus.
+    await waitFor(() => {
+      const windows=adb("shell","dumpsys","window","windows");
+      return /^\s*mCurrentFocus=Window\{[^\r\n]*\b(?:com\.google\.android|com\.android)\.documentsui\//im.test(windows);
+    },"Android DocumentsUI owns input focus before cancelling",35,200);
     adb("shell","input","keyevent","4"); // Explicitly cancel first picker.
+    await waitFor(() => {
+      const activity=adb("shell","dumpsys","activity","activities");
+      return /^\s*(?:topResumedActivity|mResumedActivity)[=:][^\r\n]*\bcom\.aurafit\.offline\/(?:com\.aurafit\.offline)?\.OfflineActivity\b/m.test(activity);
+    },"AuraFit activity resumed after backing out of DocumentsUI",40,200);
+    await waitFor(async()=>{
+      const outcome=await cdp.js("window.__auraCancelOutcome");
+      return outcome?.status==="cancelled" && outcome.bytes===0 ? true : outcome;
+    },"native SAF cancellation result must report cancelled and zero bytes",40,200);
     await waitFor(async()=>await cdp.js(
       "document.querySelector('[data-testid=full-offline-backup] [role=alert]')?.innerText.includes('أُلغِي حفظ الحزمة')"),
       "Android SAF cancellation must reject full export",75,200);
