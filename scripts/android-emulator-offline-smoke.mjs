@@ -356,7 +356,7 @@ async function run() {
     // active window. Success means a fresh, actionable native Save node;
     // even a zero-exit dump is not evidence that the XML was created.
     const savePickerFile="/sdcard/aura-saf-window.xml";
-    let saveBounds=null;
+    let saveBounds=null, expectedArchiveName=null;
     await waitFor(() => {
       const activity=adb("shell","dumpsys","activity","activities");
       if (!/^\s*(?:topResumedActivity|mResumedActivity)\s*[=:][^\r\n]*\b[\w.]+\.documentsui\//im.test(activity)) {
@@ -365,6 +365,11 @@ async function run() {
       adb("shell","rm","-f",savePickerFile);
       adb("shell","uiautomator","dump",savePickerFile);
       const hierarchy=adb("shell","cat",savePickerFile);
+      const fileNameFields=parsePickerNodes(hierarchy).filter(node=>
+        isDocumentsUiNode(node) && node.resource==="android:id/title" &&
+        node.className==="android.widget.EditText" &&
+        /^aura-fit-complete-\d{4}-\d{2}-\d{2}\.afbackup$/.test(node.text));
+      if (fileNameFields.length!==1) return "fresh native Save window has no unique generated backup filename";
       for (const [tag] of hierarchy.matchAll(/<node\b[^>]*>/g)) {
         if (!/\bpackage="[\w.]+\.documentsui"/i.test(tag) ||
             !/\benabled="true"/.test(tag) ||
@@ -374,6 +379,7 @@ async function run() {
         const [x1,y1,x2,y2]=bounds.slice(1).map(Number);
         if (x2>x1 && y2>y1) {
           saveBounds=[x1,y1,x2,y2];
+          expectedArchiveName=fileNameFields[0].text;
           return true;
         }
       }
@@ -426,7 +432,7 @@ async function run() {
         const get=(field)=>tag.match(new RegExp('(?:^|\\s)'+field+'="([^"]*)"'))?.[1]||"";
         const bounds=get("bounds").match(/^\[(\d+),(\d+)\]\[(\d+),(\d+)\]$/)?.slice(1).map(Number);
         const usable=bounds && bounds[2]>bounds[0] && bounds[3]>bounds[1];
-        const node={text:get("text"),description:get("content-desc"),resource:get("resource-id"),
+        const node={text:get("text"),description:get("content-desc"),resource:get("resource-id"),className:get("class"),
           packageName:get("package"),visible:get("enabled")==="true"&&!!usable,
           clickable:get("clickable")==="true",bounds,parent:stack.at(-1)};
         nodes.push(node);
@@ -434,19 +440,23 @@ async function run() {
       }
       return nodes.filter(node=>node.visible);
     }
-    function findNativeArchiveTarget(nodes) {
-      const native=node=>/\b[\w.]+\.documentsui$/i.test(node.packageName);
-      const targets=new Map();
+    function isDocumentsUiNode(node) {
+      return /\b[\w.]+\.documentsui$/i.test(node.packageName);
+    }
+    function findNativeArchiveTarget(nodes, expectedName) {
+      const rows=new Set();
       for (const label of nodes) {
-        if (!native(label) || !/aura-fit-complete-/.test(label.text+" "+label.description)) continue;
-        for (let target=label;target && native(target);target=target.parent) {
-          if (!target.visible || !target.clickable) continue;
-          targets.set(target.bounds.join(","),target);
+        // Android 15 DocumentsUI gives document titles android:id/title,
+        // but the adjacent preview button can also carry the filename.
+        if (!isDocumentsUiNode(label) || label.resource!=="android:id/title" || label.text!==expectedName) continue;
+        for (let row=label;row && isDocumentsUiNode(row);row=row.parent) {
+          if (!/\b[\w.]+\.documentsui:id\/item_root$/i.test(row.resource)) continue;
+          if (row.visible && row.clickable) rows.add(row);
           break;
         }
       }
-      assert(targets.size<=1,"Native DocumentsUI exposes ambiguous backup tile targets");
-      return targets.values().next().value;
+      assert(rows.size<=1,"Native DocumentsUI exposes multiple distinct document rows with the exact saved filename");
+      return rows.values().next().value;
     }
     function tapPickerNode(node) {
       const [x1,y1,x2,y2]=node.bounds;
@@ -488,7 +498,7 @@ async function run() {
       adb("shell","uiautomator","dump","/sdcard/aura-restore-picker.xml");
       lastPicker=adb("shell","cat","/sdcard/aura-restore-picker.xml");
       const nodes=parsePickerNodes(lastPicker);
-      const found=findNativeArchiveTarget(nodes);
+      const found=findNativeArchiveTarget(nodes,expectedArchiveName);
       if(found) {tapPickerNode(found);openedFile=true;break;}
       const downloads=nodes.find(n=>/^Downloads$|^التنزيلات$|^Download$/.test(n.text||n.description));
       const showRoots=nodes.find(n=>/Show roots|Browse|تصفح|إظهار/.test(n.description+" "+n.text));
