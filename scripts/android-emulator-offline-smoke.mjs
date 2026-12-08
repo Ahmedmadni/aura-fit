@@ -365,22 +365,28 @@ async function run() {
         String(Math.floor((y1+y2)/2)));
     }
 
-    // Android WebView requires genuine user activation for a file chooser.
-    // Use the accessibility node's actual DISPLAY bounds, then send a real
-    // Android touch. WebView CSS coordinates are not display coordinates:
-    // devicePixelRatio and the status-bar height vary by device, so adding a
-    // guessed 24dp offset can tap below the button and stall the whole test.
-    await cdp.js("(() => {const scope=document.querySelector('[data-testid=full-offline-backup]');"+
-      "const b=[...scope.querySelectorAll('button')].find(x=>x.innerText.includes('فحص حزمة للاستعادة'));"+
-      "if(!b)return false;b.scrollIntoView({block:'center',behavior:'instant'});return true})()");
-    await sleep(350);
-    adb("shell","uiautomator","dump","/sdcard/aura-profile-window.xml");
-    const profileHierarchy=adb("shell","cat","/sdcard/aura-profile-window.xml");
-    const restoreButton=parsePickerNodes(profileHierarchy).find(n=>
-      (n.text+" "+n.description).includes("فحص حزمة للاستعادة"));
-    assert(restoreButton,"Android restore button not found in accessibility hierarchy: "+
-      profileHierarchy.slice(-2200));
-    tapPickerNode(restoreButton);
+    // Drive the installed Android WebView through its input domain. A DOM
+    // click is not a trusted activation; UIAutomator's WebView tree dump can
+    // crash Android 15's accessibility service. Hit-test the actual button
+    // in WebView CSS coordinates without guessing display or status-bar offsets.
+    const scrolled=await cdp.js("(() => {const scope=document.querySelector('[data-testid=full-offline-backup]');"+
+      "const b=scope&&[...scope.querySelectorAll('button')].find(x=>x.innerText.includes('فحص حزمة للاستعادة'));"+
+      "if(!b)return false;b.scrollIntoView({block:'center',behavior:'instant'});"+
+      "window.__auraRestoreTrustedClick=false;"+
+      "b.addEventListener('click',e=>{window.__auraRestoreTrustedClick=e.isTrusted&&navigator.userActivation.isActive},{once:true});"+
+      "return true})()");
+    assert(scrolled,"Restore button unavailable before Android WebView input");
+    let point;
+    await waitFor(async()=> {
+      point=await cdp.js("(() => {const scope=document.querySelector('[data-testid=full-offline-backup]');"+
+        "const b=scope&&[...scope.querySelectorAll('button')].find(x=>x.innerText.includes('فحص حزمة للاستعادة'));"+
+        "if(!b||b.disabled)return null;const r=b.getBoundingClientRect();"+
+        "const x=r.left+r.width/2,y=r.top+r.height/2;"+
+        "return b.contains(document.elementFromPoint(x,y))?{x,y}:null})()");
+      return Boolean(point);
+    },"restore button is the visible Android WebView hit target",12,150);
+    await cdp.call("Input.dispatchTouchEvent",{type:"touchStart",touchPoints:[point]});
+    await cdp.call("Input.dispatchTouchEvent",{type:"touchEnd",touchPoints:[]});
     await waitFor(() => {
       const activity=adb("shell","dumpsys","activity","activities");
       return /topResumedActivity=.*[Dd]ocuments[Uu][Ii]|mResumedActivity.*[Dd]ocuments[Uu][Ii]|[Rr]esumed.*[Dd]ocuments[Uu][Ii]/.test(activity);
@@ -404,6 +410,8 @@ async function run() {
     await waitFor(async()=>await cdp.js(
       "document.querySelector('[data-testid=full-backup-preview]')?.innerText.includes('ملف فيديو/حركة')"),
       "real Android selected .afbackup passed binary SHA256 inspection",120,200);
+    assert(await cdp.js("window.__auraRestoreTrustedClick===true"),
+      "Restore picker was not launched by trusted Android WebView input");
     const profileNotRestored = await cdp.js(
       "JSON.parse(localStorage.getItem('kp.profile')||'{}').name === "+JSON.stringify(alteredName));
     assert(profileNotRestored,"Choosing a file must not restore user profile before confirmation");
