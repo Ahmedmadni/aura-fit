@@ -212,14 +212,25 @@ export async function inspectFullBackup(
     if (offset + entry.bytes > file.size) {
       throw new Error("الحزمة ناقصة؛ لم يُعثر على جميع مقاطع التمارين.");
     }
-    const data = file.slice(offset, offset + entry.bytes, mime(entry.kind));
-    if (!await validHeader(data, entry.kind) ||
-        await digest(data) !== entry.sha256) {
+    const type = mime(entry.kind);
+    const data = file.slice(offset, offset + entry.bytes, type);
+    if (!await validHeader(data, entry.kind)) {
       throw new Error("فشل التحقق من سلامة حركة التمرين: " + entry.exerciseId);
     }
+    const bytes = await data.arrayBuffer();
+    if (hex(await crypto.subtle.digest("SHA-256", bytes)) !== entry.sha256) {
+      throw new Error("فشل التحقق من سلامة حركة التمرين: " + entry.exerciseId);
+    }
+    // Android WebView may read a SAF content-URI slice successfully but
+    // reject that externally backed Blob during the later IndexedDB put.
+    // Keep an owned Blob of exactly the hashed bytes; preview still writes
+    // nothing to either data store, and normal browser imports keep slices.
+    const embedded = (globalThis as typeof globalThis & {
+      __AURA_EMBEDDED_ANDROID__?: boolean;
+    }).__AURA_EMBEDDED_ANDROID__ === true;
     records.push({
       exerciseId: entry.exerciseId,
-      blob: data,
+      blob: embedded ? new Blob([bytes], { type }) : data,
       kind: entry.kind,
       fileName: entry.fileName,
       storedAt: Date.now(),
