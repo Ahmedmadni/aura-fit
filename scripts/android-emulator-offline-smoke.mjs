@@ -44,7 +44,7 @@ async function waitFor(check, label, attempts = 85, every = 150) {
     await sleep(every);
   }
   throw new Error("Android emulator check timed out: " + label +
-    ", last=" + JSON.stringify(last).slice(0,550));
+    ", last=" + (JSON.stringify(last) ?? String(last)).slice(0,550));
 }
 
 async function connectWebView() {
@@ -372,7 +372,9 @@ async function run() {
     const scrolled=await cdp.js("(() => {const scope=document.querySelector('[data-testid=full-offline-backup]');"+
       "const b=scope&&[...scope.querySelectorAll('button')].find(x=>x.innerText.includes('فحص حزمة للاستعادة'));"+
       "if(!b)return false;b.scrollIntoView({block:'center',behavior:'instant'});"+
-      "window.__auraRestoreTrustedClick=false;"+
+      "window.__auraRestoreTrustedClick=false;window.__auraRestoreFileSelection=null;"+
+      "document.addEventListener('change',e=>{const input=e.target;if(!(input instanceof HTMLInputElement)||input.type!=='file'||!scope.contains(input))return;"+
+      "const files=Array.from(input.files||[]);window.__auraRestoreFileSelection={count:files.length,backup:files[0]?.name.endsWith('.afbackup')??false,bytes:files[0]?.size??0};},{capture:true});"+
       "b.addEventListener('click',e=>{window.__auraRestoreTrustedClick=e.isTrusted&&navigator.userActivation.isActive},{once:true});"+
       "return true})()");
     assert(scrolled,"Restore button unavailable before Android WebView input");
@@ -391,6 +393,7 @@ async function run() {
       const activity=adb("shell","dumpsys","activity","activities");
       return /topResumedActivity=.*[Dd]ocuments[Uu][Ii]|mResumedActivity.*[Dd]ocuments[Uu][Ii]|[Rr]esumed.*[Dd]ocuments[Uu][Ii]/.test(activity);
     },"native Android ACTION_OPEN_DOCUMENT picker for archive restore",80,200);
+    console.log("PASS: native Android DocumentsUI opened after tapping restore in the installed WebView.");
     let openedFile=false, lastPicker="";
     for(let attempt=0;attempt<9;attempt++) {
       adb("shell","uiautomator","dump","/sdcard/aura-restore-picker.xml");
@@ -407,9 +410,15 @@ async function run() {
     }
     assert(openedFile,"Native Android picker did not expose verified exported backup: "+lastPicker.slice(-1400));
 
-    await waitFor(async()=>await cdp.js(
-      "document.querySelector('[data-testid=full-backup-preview]')?.innerText.includes('ملف فيديو/حركة')"),
-      "real Android selected .afbackup passed binary SHA256 inspection",120,200);
+    console.log("Sent native touch to the exported backup entry; waiting for validated restore preview.");
+    await waitFor(async()=> {
+      const status=await cdp.js("(() => {const panel=document.querySelector('[data-testid=full-offline-backup]');"+
+        "const preview=document.querySelector('[data-testid=full-backup-preview]');"+
+        "return {panel:!!panel,preview:!!preview,ready:preview?.innerText.includes('ملف فيديو/حركة')===true,"+
+        "alert:!!panel?.querySelector('[role=alert]'),trusted:window.__auraRestoreTrustedClick===true,"+
+        "selection:window.__auraRestoreFileSelection??null}})()");
+      return status?.ready ? true : status;
+    },"real Android selected .afbackup passed binary SHA256 inspection",120,200);
     assert(await cdp.js("window.__auraRestoreTrustedClick===true"),
       "Restore picker was not launched by trusted Android WebView input");
     const profileNotRestored = await cdp.js(
