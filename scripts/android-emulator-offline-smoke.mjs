@@ -281,12 +281,29 @@ async function run() {
     const notCompleted = await cdp.js(
       "document.querySelector('[data-testid=full-offline-backup]')?.innerText.includes('اكتمل حفظ الحزمة')");
     assert(!notCompleted,"False-positive archive success was shown before SAF completed");
-    // A resumed activity is not necessarily the current input window. Do
-    // not deliver Back until the system file chooser actually owns focus.
+    // Some emulator builds omit the window-focus field even while the
+    // full-screen DocumentsUI save dialog is actionable. After confirming
+    // its resumed activity above, also allow the live native window tree to
+    // establish that it owns the enabled Save control (never dump WebView).
+    const cancelPickerFile="/sdcard/aura-native-cancel-picker.xml";
+    let cancelPickerEvidence="";
     await waitFor(() => {
       const windows=adb("shell","dumpsys","window","windows");
-      return /^\s*mCurrentFocus=Window\{[^\r\n]*\b(?:com\.google\.android|com\.android)\.documentsui\//im.test(windows);
-    },"Android DocumentsUI owns input focus before cancelling",35,200);
+      if (/^\s*mCurrentFocus\s*[=:]\s*Window\{[^\r\n]*\b[\w.]+\.documentsui\//im.test(windows)) {
+        cancelPickerEvidence="window focus";
+        return true;
+      }
+      adb("shell","rm","-f",cancelPickerFile);
+      adb("shell","uiautomator","dump",cancelPickerFile);
+      const tree=adb("shell","cat",cancelPickerFile);
+      const save=[...tree.matchAll(/<node\b[^>]*>/g)].some(([node])=>
+        /\bpackage="[\w.]+\.documentsui"/i.test(node) &&
+        /\benabled="true"/.test(node) &&
+        /\b(?:text|content-desc)="(?:save|create|حفظ|إنشاء)"/i.test(node));
+      if (save) cancelPickerEvidence="live native Save control";
+      return save;
+    },"Android DocumentsUI has focus or exposes its active native Save control before cancelling",4,200);
+    console.log("Verified native DocumentsUI save picker before Back: "+cancelPickerEvidence+".");
     adb("shell","input","keyevent","4"); // Explicitly cancel first picker.
     await waitFor(() => {
       const activity=adb("shell","dumpsys","activity","activities");
