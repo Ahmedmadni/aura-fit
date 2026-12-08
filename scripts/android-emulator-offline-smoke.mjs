@@ -330,23 +330,34 @@ async function run() {
       const activity = adb("shell","dumpsys","activity","activities");
       return /topResumedActivity=.*[Dd]ocuments[Uu][Ii]|mResumedActivity.*[Dd]ocuments[Uu][Ii]|[Rr]esumed.*[Dd]ocuments[Uu][Ii]/.test(activity);
     }, "second Android documents save dialog",85,200);
-    // Query Android accessibility XML rather than blind fixed screen taps:
-    // DocumentsUI labels vary by Android release and device locale.
-    adb("shell","uiautomator","dump","/sdcard/aura-saf-window.xml");
-    const hierarchy = adb("shell","cat","/sdcard/aura-saf-window.xml");
-    const nodes = [...hierarchy.matchAll(/<node\s[^>]*\/?\>/g)];
-    let saveBounds = null;
-    for (const [tag] of nodes) {
-      if (/text="(?:SAVE|Save|حفظ|إنشاء|CREATE|Create)"/.test(tag) ||
-          /content-desc="(?:SAVE|Save|حفظ|إنشاء|CREATE|Create)"/.test(tag)) {
-        const bounds = tag.match(/bounds="\[(\d+),(\d+)\]\[(\d+),(\d+)\]"/);
-        if (bounds) {
-          saveBounds = bounds.slice(1).map(Number);
-          break;
+    // The provider may be resumed before UIAutomator can serialize its
+    // active window. Success means a fresh, actionable native Save node;
+    // even a zero-exit dump is not evidence that the XML was created.
+    const savePickerFile="/sdcard/aura-saf-window.xml";
+    let saveBounds=null;
+    await waitFor(() => {
+      const activity=adb("shell","dumpsys","activity","activities");
+      if (!/^\s*(?:topResumedActivity|mResumedActivity)\s*[=:][^\r\n]*\b[\w.]+\.documentsui\//im.test(activity)) {
+        return "native DocumentsUI not resumed";
+      }
+      adb("shell","rm","-f",savePickerFile);
+      adb("shell","uiautomator","dump",savePickerFile);
+      const hierarchy=adb("shell","cat",savePickerFile);
+      for (const [tag] of hierarchy.matchAll(/<node\b[^>]*>/g)) {
+        if (!/\bpackage="[\w.]+\.documentsui"/i.test(tag) ||
+            !/\benabled="true"/.test(tag) ||
+            !/\b(?:text|content-desc)="(?:save|create|حفظ|إنشاء)"/i.test(tag)) continue;
+        const bounds=tag.match(/\bbounds="\[(\d+),(\d+)\]\[(\d+),(\d+)\]"/);
+        if (!bounds) continue;
+        const [x1,y1,x2,y2]=bounds.slice(1).map(Number);
+        if (x2>x1 && y2>y1) {
+          saveBounds=[x1,y1,x2,y2];
+          return true;
         }
       }
-    }
-    assert(saveBounds,"Android DocumentsUI save button not found: "+hierarchy.slice(-2600));
+      return "fresh native window contains no enabled, visible Save control";
+    },"fresh actionable Android DocumentsUI Save control for second export",5,300);
+    console.log("Verified a fresh native Save control for the second export.");
     adb("shell","input","tap",
       String(Math.floor((saveBounds[0]+saveBounds[2])/2)),
       String(Math.floor((saveBounds[1]+saveBounds[3])/2)));
