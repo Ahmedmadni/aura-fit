@@ -109,6 +109,10 @@
   button, input, textarea, select {
     font: inherit;
   }
+  :where(button, [role="button"], nav a, a[aria-label]) {
+    min-width: 44px;
+    min-height: 44px;
+  }
 
   :where(
     a,
