@@ -14,7 +14,7 @@ import {
   TrendingUp,
   Wind,
 } from "lucide-react";
-import { AnimatePresence, motion } from "framer-motion";
+import { AnimatePresence, motion, useReducedMotion } from "framer-motion";
 
 import { AthleteVideo } from "@/components/athlete-video";
 import { LocalExerciseMotionManager } from "@/components/local-exercise-motion-manager";
@@ -69,6 +69,7 @@ function ExerciseDetail() {
   if (!exercise) throw notFound();
 
   const [tab, setTab] = useState<"overview" | "motion" | "safety" | "source">("overview");
+  const reduceMotion = useReducedMotion();
   const [history, setHistory] = useState<CompletedWorkout[]>([]);
   const [profile, setProfile] = useState<UserProfile>(DEFAULT_PROFILE);
 
@@ -226,6 +227,7 @@ function ExerciseDetail() {
             initial={{ opacity: 0, y: 8 }}
             animate={{ opacity: 1, y: 0 }}
             exit={{ opacity: 0, y: -6 }}
+            transition={reduceMotion ? { duration: 0 } : undefined}
             className="space-y-4"
           >
             {tab === "overview" && (
