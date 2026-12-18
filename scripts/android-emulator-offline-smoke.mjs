@@ -44,7 +44,7 @@ async function waitFor(check, label, attempts = 85, every = 150) {
     await sleep(every);
   }
   throw new Error("Android emulator check timed out: " + label +
-    ", last=" + JSON.stringify(last).slice(0,550));
+    ", last=" + (JSON.stringify(last) ?? String(last)).slice(0,550));
 }
 
 async function connectWebView() {
@@ -217,6 +217,28 @@ async function run() {
         "tx.objectStore('motions').put({exerciseId:'bench-press',kind:'gif',blob:gif,"+
         "fileName:'bench-press.gif',storedAt:Date.now()});"+
         "tx.oncomplete=ok;tx.onerror=()=>bad(tx.error)});db.close();return true;})()");
+      // Chromium batches DOM Storage writes. The in-memory setItem above
+      // and the independent IndexedDB transaction do not prove that the
+      // v1 sentinel reached disk. Prove both survive a separate v1 restart
+      // before invoking the package manager for the upgrade.
+      await sleep(6000);
+      cdp.close();
+      adb("shell","am","force-stop",PACKAGE);
+      assert(/versionCode=10001(?:\s|$)/.test(adb("shell","dumpsys","package",PACKAGE)),
+        "Unexpected package version before establishing v1 restart baseline");
+      cdp=await openApp();
+      await waitFor(async()=>await cdp.js(
+        "document.readyState === 'complete' && window.__AURA_EMBEDDED_ANDROID__ === true"),
+        "unchanged v10001 startup after pre-upgrade restart");
+      await waitFor(async()=>await cdp.js(
+        "localStorage.getItem('aura.qa.upgrade-data') === 'preserved'"),
+        "pre-upgrade v10001 baseline: synthetic localStorage must survive restart",75,200);
+      await cdp.js("location.hash = '#/exercise/bench-press'; true");
+      await waitFor(async()=>await cdp.js(
+        "(() => {const p=document.querySelector('[data-exercise-media-mode=local-gif]');"+
+        "const img=p?.querySelector('img');return !!(img?.complete && img?.naturalWidth>0);})()"),
+        "pre-upgrade v10001 baseline: synthetic IndexedDB GIF must survive restart",75,200);
+      console.log("PASS: v10001 restart persisted both synthetic fixtures before package upgrade.");
       cdp.close();
       adb("shell","am","force-stop",PACKAGE);
       const installed = adb("install","-r",v2);
@@ -255,6 +277,11 @@ async function run() {
     await waitFor(async()=>await cdp.js(
       "Boolean(document.querySelector('[data-testid=full-offline-backup]'))"),
       "full archive export panel on real Android WebView",55,200);
+    const recorderReady=await cdp.js("(() => {window.__auraCancelOutcome=null;"+
+      "window.addEventListener('aura-offline-archive-save-result',event=>{"+
+      "const {status,bytes}=event.detail||{};window.__auraCancelOutcome={status,bytes}},{once:true});"+
+      "return true})()");
+    assert(recorderReady,"Could not observe the native cancellation result");
     const exported = await cdp.js("(() => {const scope=document.querySelector('[data-testid=full-offline-backup]');" +
       "const b=[...scope.querySelectorAll('button')].find(x=>x.innerText.includes('تصدير نسخة كاملة'));" +
       "if (!b) return false;b.click();return true})()");
@@ -276,7 +303,38 @@ async function run() {
     const notCompleted = await cdp.js(
       "document.querySelector('[data-testid=full-offline-backup]')?.innerText.includes('اكتمل حفظ الحزمة')");
     assert(!notCompleted,"False-positive archive success was shown before SAF completed");
+    // Some emulator builds omit the window-focus field even while the
+    // full-screen DocumentsUI save dialog is actionable. After confirming
+    // its resumed activity above, also allow the live native window tree to
+    // establish that it owns the enabled Save control (never dump WebView).
+    const cancelPickerFile="/sdcard/aura-native-cancel-picker.xml";
+    let cancelPickerEvidence="";
+    await waitFor(() => {
+      const windows=adb("shell","dumpsys","window","windows");
+      if (/^\s*mCurrentFocus\s*[=:]\s*Window\{[^\r\n]*\b[\w.]+\.documentsui\//im.test(windows)) {
+        cancelPickerEvidence="window focus";
+        return true;
+      }
+      adb("shell","rm","-f",cancelPickerFile);
+      adb("shell","uiautomator","dump",cancelPickerFile);
+      const tree=adb("shell","cat",cancelPickerFile);
+      const save=[...tree.matchAll(/<node\b[^>]*>/g)].some(([node])=>
+        /\bpackage="[\w.]+\.documentsui"/i.test(node) &&
+        /\benabled="true"/.test(node) &&
+        /\b(?:text|content-desc)="(?:save|create|حفظ|إنشاء)"/i.test(node));
+      if (save) cancelPickerEvidence="live native Save control";
+      return save;
+    },"Android DocumentsUI has focus or exposes its active native Save control before cancelling",4,200);
+    console.log("Verified native DocumentsUI save picker before Back: "+cancelPickerEvidence+".");
     adb("shell","input","keyevent","4"); // Explicitly cancel first picker.
+    await waitFor(() => {
+      const activity=adb("shell","dumpsys","activity","activities");
+      return /^\s*(?:topResumedActivity|mResumedActivity)[=:][^\r\n]*\bcom\.aurafit\.offline\/(?:com\.aurafit\.offline)?\.OfflineActivity\b/m.test(activity);
+    },"AuraFit activity resumed after backing out of DocumentsUI",40,200);
+    await waitFor(async()=>{
+      const outcome=await cdp.js("window.__auraCancelOutcome");
+      return outcome?.status==="cancelled" && outcome.bytes===0 ? true : outcome;
+    },"native SAF cancellation result must report cancelled and zero bytes",40,200);
     await waitFor(async()=>await cdp.js(
       "document.querySelector('[data-testid=full-offline-backup] [role=alert]')?.innerText.includes('أُلغِي حفظ الحزمة')"),
       "Android SAF cancellation must reject full export",75,200);
@@ -294,23 +352,40 @@ async function run() {
       const activity = adb("shell","dumpsys","activity","activities");
       return /topResumedActivity=.*[Dd]ocuments[Uu][Ii]|mResumedActivity.*[Dd]ocuments[Uu][Ii]|[Rr]esumed.*[Dd]ocuments[Uu][Ii]/.test(activity);
     }, "second Android documents save dialog",85,200);
-    // Query Android accessibility XML rather than blind fixed screen taps:
-    // DocumentsUI labels vary by Android release and device locale.
-    adb("shell","uiautomator","dump","/sdcard/aura-saf-window.xml");
-    const hierarchy = adb("shell","cat","/sdcard/aura-saf-window.xml");
-    const nodes = [...hierarchy.matchAll(/<node\s[^>]*\/?\>/g)];
-    let saveBounds = null;
-    for (const [tag] of nodes) {
-      if (/text="(?:SAVE|Save|حفظ|إنشاء|CREATE|Create)"/.test(tag) ||
-          /content-desc="(?:SAVE|Save|حفظ|إنشاء|CREATE|Create)"/.test(tag)) {
-        const bounds = tag.match(/bounds="\[(\d+),(\d+)\]\[(\d+),(\d+)\]"/);
-        if (bounds) {
-          saveBounds = bounds.slice(1).map(Number);
-          break;
+    // The provider may be resumed before UIAutomator can serialize its
+    // active window. Success means a fresh, actionable native Save node;
+    // even a zero-exit dump is not evidence that the XML was created.
+    const savePickerFile="/sdcard/aura-saf-window.xml";
+    let saveBounds=null, expectedArchiveName=null;
+    await waitFor(() => {
+      const activity=adb("shell","dumpsys","activity","activities");
+      if (!/^\s*(?:topResumedActivity|mResumedActivity)\s*[=:][^\r\n]*\b[\w.]+\.documentsui\//im.test(activity)) {
+        return "native DocumentsUI not resumed";
+      }
+      adb("shell","rm","-f",savePickerFile);
+      adb("shell","uiautomator","dump",savePickerFile);
+      const hierarchy=adb("shell","cat",savePickerFile);
+      const fileNameFields=parsePickerNodes(hierarchy).filter(node=>
+        isDocumentsUiNode(node) && node.resource==="android:id/title" &&
+        node.className==="android.widget.EditText" &&
+        /^aura-fit-complete-\d{4}-\d{2}-\d{2}\.afbackup$/.test(node.text));
+      if (fileNameFields.length!==1) return "fresh native Save window has no unique generated backup filename";
+      for (const [tag] of hierarchy.matchAll(/<node\b[^>]*>/g)) {
+        if (!/\bpackage="[\w.]+\.documentsui"/i.test(tag) ||
+            !/\benabled="true"/.test(tag) ||
+            !/\b(?:text|content-desc)="(?:save|create|حفظ|إنشاء)"/i.test(tag)) continue;
+        const bounds=tag.match(/\bbounds="\[(\d+),(\d+)\]\[(\d+),(\d+)\]"/);
+        if (!bounds) continue;
+        const [x1,y1,x2,y2]=bounds.slice(1).map(Number);
+        if (x2>x1 && y2>y1) {
+          saveBounds=[x1,y1,x2,y2];
+          expectedArchiveName=fileNameFields[0].text;
+          return true;
         }
       }
-    }
-    assert(saveBounds,"Android DocumentsUI save button not found: "+hierarchy.slice(-2600));
+      return "fresh native window contains no enabled, visible Save control";
+    },"fresh actionable Android DocumentsUI Save control for second export",5,300);
+    console.log("Verified a fresh native Save control for the second export.");
     adb("shell","input","tap",
       String(Math.floor((saveBounds[0]+saveBounds[2])/2)),
       String(Math.floor((saveBounds[1]+saveBounds[3])/2)));
@@ -351,13 +426,37 @@ async function run() {
       "restore panel ready on Android after deleting local GIF",65,200);
 
     function parsePickerNodes(xml) {
-      return [...xml.matchAll(/<node\b[^>]*>/g)].map(([tag])=>{
-        const get=(field)=>tag.match(new RegExp(field+'="([^"]*)"'))?.[1]||"";
-        const bounds=get("bounds").match(/^\[(\d+),(\d+)\]\[(\d+),(\d+)\]$/);
-        return {text:get("text"),description:get("content-desc"),
-          resource:get("resource-id"),visible:get("enabled")!=="false",
-          bounds:bounds?.slice(1).map(Number)};
-      }).filter(n=>n.visible&&n.bounds);
+      const nodes=[], stack=[];
+      for (const [tag] of xml.matchAll(/<\/?node\b[^>]*>/g)) {
+        if (tag.startsWith("</")) { stack.pop(); continue; }
+        const get=(field)=>tag.match(new RegExp('(?:^|\\s)'+field+'="([^"]*)"'))?.[1]||"";
+        const bounds=get("bounds").match(/^\[(\d+),(\d+)\]\[(\d+),(\d+)\]$/)?.slice(1).map(Number);
+        const usable=bounds && bounds[2]>bounds[0] && bounds[3]>bounds[1];
+        const node={text:get("text"),description:get("content-desc"),resource:get("resource-id"),className:get("class"),
+          packageName:get("package"),visible:get("enabled")==="true"&&!!usable,
+          clickable:get("clickable")==="true",bounds,parent:stack.at(-1)};
+        nodes.push(node);
+        if (!tag.endsWith("/>")) stack.push(node);
+      }
+      return nodes.filter(node=>node.visible);
+    }
+    function isDocumentsUiNode(node) {
+      return /\b[\w.]+\.documentsui$/i.test(node.packageName);
+    }
+    function findNativeArchiveTarget(nodes, expectedName) {
+      const rows=new Set();
+      for (const label of nodes) {
+        // Android 15 DocumentsUI gives document titles android:id/title,
+        // but the adjacent preview button can also carry the filename.
+        if (!isDocumentsUiNode(label) || label.resource!=="android:id/title" || label.text!==expectedName) continue;
+        for (let row=label;row && isDocumentsUiNode(row);row=row.parent) {
+          if (!/\b[\w.]+\.documentsui:id\/item_root$/i.test(row.resource)) continue;
+          if (row.visible && row.clickable) rows.add(row);
+          break;
+        }
+      }
+      assert(rows.size<=1,"Native DocumentsUI exposes multiple distinct document rows with the exact saved filename");
+      return rows.values().next().value;
     }
     function tapPickerNode(node) {
       const [x1,y1,x2,y2]=node.bounds;
@@ -365,32 +464,41 @@ async function run() {
         String(Math.floor((y1+y2)/2)));
     }
 
-    // Android WebView requires genuine user activation for a file chooser.
-    // Use the accessibility node's actual DISPLAY bounds, then send a real
-    // Android touch. WebView CSS coordinates are not display coordinates:
-    // devicePixelRatio and the status-bar height vary by device, so adding a
-    // guessed 24dp offset can tap below the button and stall the whole test.
-    await cdp.js("(() => {const scope=document.querySelector('[data-testid=full-offline-backup]');"+
-      "const b=[...scope.querySelectorAll('button')].find(x=>x.innerText.includes('فحص حزمة للاستعادة'));"+
-      "if(!b)return false;b.scrollIntoView({block:'center',behavior:'instant'});return true})()");
-    await sleep(350);
-    adb("shell","uiautomator","dump","/sdcard/aura-profile-window.xml");
-    const profileHierarchy=adb("shell","cat","/sdcard/aura-profile-window.xml");
-    const restoreButton=parsePickerNodes(profileHierarchy).find(n=>
-      (n.text+" "+n.description).includes("فحص حزمة للاستعادة"));
-    assert(restoreButton,"Android restore button not found in accessibility hierarchy: "+
-      profileHierarchy.slice(-2200));
-    tapPickerNode(restoreButton);
+    // Drive the installed Android WebView through its input domain. A DOM
+    // click is not a trusted activation; UIAutomator's WebView tree dump can
+    // crash Android 15's accessibility service. Hit-test the actual button
+    // in WebView CSS coordinates without guessing display or status-bar offsets.
+    const scrolled=await cdp.js("(() => {const scope=document.querySelector('[data-testid=full-offline-backup]');"+
+      "const b=scope&&[...scope.querySelectorAll('button')].find(x=>x.innerText.includes('فحص حزمة للاستعادة'));"+
+      "if(!b)return false;b.scrollIntoView({block:'center',behavior:'instant'});"+
+      "window.__auraRestoreTrustedClick=false;window.__auraRestoreFileSelection=null;"+
+      "document.addEventListener('change',e=>{const input=e.target;if(!(input instanceof HTMLInputElement)||input.type!=='file'||!scope.contains(input))return;"+
+      "const files=Array.from(input.files||[]);window.__auraRestoreFileSelection={count:files.length,backup:files[0]?.name.endsWith('.afbackup')??false,bytes:files[0]?.size??0};},{capture:true});"+
+      "b.addEventListener('click',e=>{window.__auraRestoreTrustedClick=e.isTrusted&&navigator.userActivation.isActive},{once:true});"+
+      "return true})()");
+    assert(scrolled,"Restore button unavailable before Android WebView input");
+    let point;
+    await waitFor(async()=> {
+      point=await cdp.js("(() => {const scope=document.querySelector('[data-testid=full-offline-backup]');"+
+        "const b=scope&&[...scope.querySelectorAll('button')].find(x=>x.innerText.includes('فحص حزمة للاستعادة'));"+
+        "if(!b||b.disabled)return null;const r=b.getBoundingClientRect();"+
+        "const x=r.left+r.width/2,y=r.top+r.height/2;"+
+        "return b.contains(document.elementFromPoint(x,y))?{x,y}:null})()");
+      return Boolean(point);
+    },"restore button is the visible Android WebView hit target",12,150);
+    await cdp.call("Input.dispatchTouchEvent",{type:"touchStart",touchPoints:[point]});
+    await cdp.call("Input.dispatchTouchEvent",{type:"touchEnd",touchPoints:[]});
     await waitFor(() => {
       const activity=adb("shell","dumpsys","activity","activities");
       return /topResumedActivity=.*[Dd]ocuments[Uu][Ii]|mResumedActivity.*[Dd]ocuments[Uu][Ii]|[Rr]esumed.*[Dd]ocuments[Uu][Ii]/.test(activity);
     },"native Android ACTION_OPEN_DOCUMENT picker for archive restore",80,200);
+    console.log("PASS: native Android DocumentsUI opened after tapping restore in the installed WebView.");
     let openedFile=false, lastPicker="";
     for(let attempt=0;attempt<9;attempt++) {
       adb("shell","uiautomator","dump","/sdcard/aura-restore-picker.xml");
       lastPicker=adb("shell","cat","/sdcard/aura-restore-picker.xml");
       const nodes=parsePickerNodes(lastPicker);
-      const found=nodes.find(n=>(n.text+" "+n.description).includes("aura-fit-complete-"));
+      const found=findNativeArchiveTarget(nodes,expectedArchiveName);
       if(found) {tapPickerNode(found);openedFile=true;break;}
       const downloads=nodes.find(n=>/^Downloads$|^التنزيلات$|^Download$/.test(n.text||n.description));
       const showRoots=nodes.find(n=>/Show roots|Browse|تصفح|إظهار/.test(n.description+" "+n.text));
@@ -401,9 +509,21 @@ async function run() {
     }
     assert(openedFile,"Native Android picker did not expose verified exported backup: "+lastPicker.slice(-1400));
 
-    await waitFor(async()=>await cdp.js(
-      "document.querySelector('[data-testid=full-backup-preview]')?.innerText.includes('ملف فيديو/حركة')"),
-      "real Android selected .afbackup passed binary SHA256 inspection",120,200);
+    await waitFor(() => {
+      const activity=adb("shell","dumpsys","activity","activities");
+      return /^\s*(?:topResumedActivity|mResumedActivity)[=:][^\r\n]*\bcom\.aurafit\.offline\/(?:com\.aurafit\.offline)?\.OfflineActivity\b/m.test(activity);
+    },"AuraFit resumed after selecting the native backup document tile",40,200);
+    console.log("Native DocumentsUI returned to AuraFit after the document tile tap; checking validated preview.");
+    await waitFor(async()=> {
+      const status=await cdp.js("(() => {const panel=document.querySelector('[data-testid=full-offline-backup]');"+
+        "const preview=document.querySelector('[data-testid=full-backup-preview]');"+
+        "return {panel:!!panel,preview:!!preview,ready:preview?.innerText.includes('ملف فيديو/حركة')===true,"+
+        "alert:!!panel?.querySelector('[role=alert]'),trusted:window.__auraRestoreTrustedClick===true,"+
+        "selection:window.__auraRestoreFileSelection??null}})()");
+      return status?.ready ? true : status;
+    },"real Android selected .afbackup passed binary SHA256 inspection",120,200);
+    assert(await cdp.js("window.__auraRestoreTrustedClick===true"),
+      "Restore picker was not launched by trusted Android WebView input");
     const profileNotRestored = await cdp.js(
       "JSON.parse(localStorage.getItem('kp.profile')||'{}').name === "+JSON.stringify(alteredName));
     assert(profileNotRestored,"Choosing a file must not restore user profile before confirmation");

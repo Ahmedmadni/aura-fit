@@ -60,7 +60,12 @@ jobs:
       - run: bun run build
       - run: bun run performance:validate
       - name: Build Node preview for browser smoke
-        run: NITRO_PRESET=node-server bun run build
+        env:
+          NITRO_PRESET: node-server
+          # The local server has no Lovable managed assets endpoint. Exercise
+          # media fallback remains required in browser smoke.
+          VITE_AURA_DISABLE_MANAGED_EXERCISE_VIDEOS: "true"
+        run: bun run build
       - name: Browser smoke
         run: |
           HOST=127.0.0.1 PORT=4173 node .output/server/index.mjs > /tmp/aura-preview.log 2>&1 &

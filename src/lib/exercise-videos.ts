@@ -23,5 +23,11 @@ const EXERCISE_VIDEOS: Record<string, string> = {
 };
 
 export function getExerciseVideo(exerciseId: string | undefined): string | undefined {
+  // The standalone APK and the uncoupled Node preview have no Lovable asset
+  // service. Keep the player on its existing, exercise-specific local fallback.
+  if (import.meta.env.VITE_AURA_EMBEDDED_ANDROID === "true" ||
+      import.meta.env.VITE_AURA_DISABLE_MANAGED_EXERCISE_VIDEOS === "true") {
+    return undefined;
+  }
   return exerciseId ? EXERCISE_VIDEOS[exerciseId] : undefined;
 }
