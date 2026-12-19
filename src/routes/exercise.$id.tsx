@@ -671,9 +671,10 @@ function DetailMetric({
 
 function ExerciseStrengthSparkline({ values }: { values: number[] }) {
   if (!values.length) return null;
+  const description = `اتجاه القوة التقديرية (e1RM) بالكيلوجرام، من الأقدم إلى الأحدث: ${values.join("، ")}.`;
   if (values.length === 1) {
     return (
-      <div className="flex h-full items-center">
+      <div className="flex h-full items-center" role="img" aria-label={description}>
         <div className="h-1 w-full rounded-full bg-primary/40" />
       </div>
     );
@@ -695,7 +696,8 @@ function ExerciseStrengthSparkline({ values }: { values: number[] }) {
       viewBox="0 0 100 48"
       preserveAspectRatio="none"
       className="h-full w-full"
-      aria-label="اتجاه القوة التقديرية"
+      role="img"
+      aria-label={description}
     >
       <polyline
         points={points}
