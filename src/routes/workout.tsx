@@ -134,6 +134,9 @@ function WorkoutPlayer() {
   const [showSwapOptions, setShowSwapOptions] = useState(false);
   const [showExitConfirm, setShowExitConfirm] = useState(false);
   const [saveExitError, setSaveExitError] = useState<string | null>(null);
+  const [completionSaveStatus, setCompletionSaveStatus] = useState<
+    "pending" | "saved" | "error"
+  >("pending");
   const [completed, setCompleted] = useState<Set<string>>(new Set());
   const [skipped, setSkipped] = useState<Set<string>>(new Set());
   const [setReps, setSetReps] = useState<Record<string, number[]>>({});
@@ -706,35 +709,42 @@ function WorkoutPlayer() {
   // save on completion
   useEffect(() => {
     if (!hydrated || phase !== "done" || finishedDurationSec === null) return;
+    setCompletionSaveStatus("pending");
     draftSnapshot.current = null;
-    clearWorkoutSessionDraft();
-    recordWorkout({
-      id: (sessionIdentity?.workoutId ?? workout.id) + "-" + Date.now(),
-      date: new Date().toISOString(),
-      exercises: plan.map((p) => ({
-        id: p.exercise.id,
-        sets: p.sets,
-        reps: p.reps,
-        completed: completed.has(p.exercise.id),
-        skipped: skipped.has(p.exercise.id),
-        setReps: setReps[p.exercise.id],
-        setLoadsKg: p.trackLoad ? setLoadsKg[p.exercise.id] : undefined,
-        setRir: setRir[p.exercise.id],
-        setRpe: setRir[p.exercise.id]?.map((rir) => 10 - rir),
-        progressionAction: p.progressionAction,
-        rotatedFromId: p.rotatedFromId,
-        rotationReason: p.rotationReason,
-      })),
-      durationSec: finishedDurationSec,
-      activeSec: completedActiveSec,
-      calories: completedCalories,
-      intensity: workout.intensity,
-      performance: Math.round((completed.size / total) * 100),
-      adaptationMode: workout.adaptation.mode,
-      readinessScore: workout.adaptation.readinessScore,
-      periodizationPhase: workout.periodization.phase,
-      periodizationCycleWeek: workout.periodization.cycleWeek,
-    });
+    try {
+      clearWorkoutSessionDraft();
+      recordWorkout({
+        id: (sessionIdentity?.workoutId ?? workout.id) + "-" + Date.now(),
+        date: new Date().toISOString(),
+        exercises: plan.map((p) => ({
+          id: p.exercise.id,
+          sets: p.sets,
+          reps: p.reps,
+          completed: completed.has(p.exercise.id),
+          skipped: skipped.has(p.exercise.id),
+          setReps: setReps[p.exercise.id],
+          setLoadsKg: p.trackLoad ? setLoadsKg[p.exercise.id] : undefined,
+          setRir: setRir[p.exercise.id],
+          setRpe: setRir[p.exercise.id]?.map((rir) => 10 - rir),
+          progressionAction: p.progressionAction,
+          rotatedFromId: p.rotatedFromId,
+          rotationReason: p.rotationReason,
+        })),
+        durationSec: finishedDurationSec,
+        activeSec: completedActiveSec,
+        calories: completedCalories,
+        intensity: workout.intensity,
+        performance: Math.round((completed.size / total) * 100),
+        adaptationMode: workout.adaptation.mode,
+        readinessScore: workout.adaptation.readinessScore,
+        periodizationPhase: workout.periodization.phase,
+        periodizationCycleWeek: workout.periodization.cycleWeek,
+      });
+      setCompletionSaveStatus("saved");
+    } catch {
+      setCompletionSaveStatus("error");
+      return;
+    }
     checkNewAchievements([]);
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [phase]);
@@ -849,6 +859,14 @@ function WorkoutPlayer() {
     return (
       <PageShell>
         <div className="p-6 pt-16 text-center animate-enter">
+          <p className="sr-only" role="status" aria-live="polite" aria-atomic="true">
+            {completionSaveStatus === "saved" ? "تم حفظ الجلسة على هذا الجهاز." : ""}
+          </p>
+          <p className="sr-only" role="alert" aria-atomic="true">
+            {completionSaveStatus === "error"
+              ? "تعذّر حفظ الجلسة على هذا الجهاز. تحقق من مساحة التخزين ثم حاول مجددًا."
+              : ""}
+          </p>
           <p className="font-mono text-xs uppercase tracking-[0.3em] text-primary mb-3">
             اكتملت الجلسة
           </p>
