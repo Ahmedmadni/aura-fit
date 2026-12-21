@@ -159,7 +159,7 @@ function RatingRow({
         </p>
       </div>
 
-      <div className="grid grid-cols-5 gap-2" dir="ltr">
+      <div className="grid grid-cols-5 gap-0.5 sm:gap-2" dir="ltr">
         {[1, 2, 3, 4, 5].map((score) => {
           const active = value === score;
           return (
