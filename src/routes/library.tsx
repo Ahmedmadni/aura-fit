@@ -1,7 +1,7 @@
 import { createFileRoute, Link } from "@tanstack/react-router";
 import { useMemo, useState } from "react";
 import { Search, ChevronLeft, Filter } from "lucide-react";
-import { motion } from "framer-motion";
+import { motion, useReducedMotion } from "framer-motion";
 import { PageShell, PageHeader } from "@/components/page-shell";
 import { BottomNav } from "@/components/bottom-nav";
 import { EXERCISES, type Category, type Equipment, type Level } from "@/lib/exercise-db";
@@ -48,6 +48,7 @@ const EQUIP: { id: Equipment | "all"; label: string }[] = [
 ];
 
 function LibraryPage() {
+  const reduceMotion = useReducedMotion();
   const [q, setQ] = useState("");
   const [cat, setCat] = useState<Category | "all">("all");
   const [lvl, setLvl] = useState<Level | "all">("all");
@@ -108,7 +109,7 @@ function LibraryPage() {
             key={ex.id}
             initial={{ opacity: 0, y: 8 }}
             animate={{ opacity: 1, y: 0 }}
-            transition={{ delay: Math.min(i * 0.02, 0.3) }}
+            transition={reduceMotion ? { duration: 0 } : { delay: Math.min(i * 0.02, 0.3) }}
           >
             <Link
               to="/exercise/$id"
