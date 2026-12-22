@@ -263,6 +263,9 @@ function BuilderPage() {
           className="w-full h-11 rounded-xl border border-border bg-surface px-3 text-sm"
           placeholder="اسم الجلسة" />
         {error && <p role="alert" className="text-xs text-red-400">{error}</p>}
+        <p className="sr-only" role="status" aria-live="polite" aria-atomic="true">
+          {saved ? "تم حفظ الخطة المخصصة." : ""}
+        </p>
         {slots.length > 0 && (
           <div className="grid grid-cols-2 gap-3">
             <button onClick={() => { save(); }}
