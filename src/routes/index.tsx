@@ -505,7 +505,18 @@ function Dashboard() {
           </Link>
         </div>
         <div className="bg-surface border border-border rounded-2xl p-5 backdrop-blur-xl">
-          <div className="flex items-end justify-between h-24 gap-2">
+          <div
+            className="flex items-end justify-between h-24 gap-2"
+            role="img"
+            aria-label={
+              plannerReady
+                ? "توزيع الأسبوع: " +
+                  schedule
+                    .map((day) => day.dayLabel + ": " + (day.workout?.title ?? "راحة"))
+                    .join("، ")
+                : "جاري تجهيز توزيع الأسبوع"
+            }
+          >
             {plannerReady
               ? schedule.map((day) => {
                   const active = day.weekday === now.getDay();
