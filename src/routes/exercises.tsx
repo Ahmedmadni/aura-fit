@@ -2,7 +2,7 @@ import { createFileRoute, Link } from "@tanstack/react-router";
 import { useMemo, useState } from "react";
 import {
   Activity,
-  ChevronLeft,
+  ChevronRight,
   Dumbbell,
   Heart,
   RefreshCcw,
@@ -271,7 +271,7 @@ function ExerciseLibrary() {
           to="/"
           className="w-full py-3 rounded-xl border border-border text-xs font-mono uppercase tracking-widest text-muted-foreground flex items-center justify-center gap-2"
         >
-          <ChevronLeft className="size-3" />
+          <ChevronRight className="size-3" />
           العودة إلى الرئيسية
         </Link>
       </div>
