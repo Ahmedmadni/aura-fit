@@ -390,7 +390,10 @@ function Dashboard() {
         </section>
       )}
 
-      <section className="relative px-6 mb-8 animate-enter [animation-delay:200ms]">
+      <section
+        aria-busy={!plannerReady}
+        className="relative px-6 mb-8 animate-enter [animation-delay:200ms]"
+      >
         <div className="relative overflow-hidden rounded-3xl aspect-[4/5] bg-card border border-border">
           <img
             src={heroWorkout}
