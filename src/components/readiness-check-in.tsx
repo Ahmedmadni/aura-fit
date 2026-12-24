@@ -42,8 +42,12 @@ export function ReadinessCheckInCard({
     setEditing(false);
   }
 
-  if (!editing && value) {
-    return (
+  return (
+    <>
+      <p className="sr-only" role="status" aria-live="polite" aria-atomic="true">
+        {!editing && value ? "تقييم اليوم مسجل" : ""}
+      </p>
+      {!editing && value ? (
       <div className="rounded-2xl border border-primary/20 bg-primary/5 p-4">
         <div className="flex items-start justify-between gap-4">
           <div>
@@ -66,10 +70,7 @@ export function ReadinessCheckInCard({
           </button>
         </div>
       </div>
-    );
-  }
-
-  return (
+      ) : (
     <div className="rounded-2xl border border-border bg-surface/70 p-4">
       <div className="mb-4">
         <p className="text-[10px] font-mono uppercase tracking-widest text-primary">
@@ -127,6 +128,8 @@ export function ReadinessCheckInCard({
         حفظ تقييم اليوم
       </button>
     </div>
+      )}
+    </>
   );
 }
 
