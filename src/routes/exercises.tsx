@@ -233,7 +233,7 @@ function ExerciseLibrary() {
                   {exercise.equipment.map((equipment) => EQUIPMENT_LABEL_AR[equipment]).join("، ")}
                 </p>
 
-                <div className="flex items-center gap-3 type-caption">
+                <div className="flex flex-wrap items-center gap-3 type-caption">
                   <span className="text-muted-foreground">{LEVEL_LABEL_AR[exercise.level]}</span>
                   <span className="text-primary">≈ {exercise.caloriesPerMin} كال/د</span>
                   <div className="flex gap-0.5 mr-auto">
