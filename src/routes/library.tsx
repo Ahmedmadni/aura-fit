@@ -142,6 +142,18 @@ function LibraryPage() {
         {list.length === 0 && (
           <div className="text-center py-16 text-muted-foreground">
             <p className="text-sm">لا توجد نتائج مطابقة</p>
+            <button
+              type="button"
+              onClick={() => {
+                setQ("");
+                setCat("all");
+                setLvl("all");
+                setEq("all");
+              }}
+              className="mt-4 rounded-xl border border-border px-4 py-2 text-sm font-bold text-primary"
+            >
+              عرض جميع التمارين
+            </button>
           </div>
         )}
       </div>
