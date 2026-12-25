@@ -52,7 +52,11 @@ export const Route = createFileRoute("/")({
       { property: "og:title", content: "لوحة التدريب | Aura Fit" },
       { property: "og:description", content: "تابع جاهزيتك وخطتك الأسبوعية وجلسات التمرين من لوحة التدريب." },
       { property: "og:type", content: "website" },
+      { property: "og:url", content: "https://adaptive-wellspring-36.lovable.app/" },
       { name: "twitter:card", content: "summary_large_image" },
+    ],
+    links: [
+      { rel: "canonical", href: "https://adaptive-wellspring-36.lovable.app/" },
     ],
   }),
   component: Dashboard,
