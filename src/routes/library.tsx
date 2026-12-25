@@ -90,7 +90,8 @@ function LibraryPage() {
             value={q}
             onChange={(e) => setQ(e.target.value)}
             placeholder="ابحث بالاسم…"
-            className="w-full h-12 rounded-2xl bg-surface border border-border px-10 text-sm placeholder:text-muted-foreground focus:outline-none focus:border-primary"
+            aria-label="البحث في مكتبة التمارين"
+            className="w-full h-12 rounded-2xl bg-surface border border-border px-10 text-sm placeholder:text-muted-foreground focus:border-primary"
           />
         </div>
 
