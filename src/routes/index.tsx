@@ -308,7 +308,7 @@ function Dashboard() {
       </section>
 
       <section className="relative px-6 mb-8 animate-enter [animation-delay:150ms]">
-        <div className="flex gap-2 overflow-x-auto no-scrollbar -mx-1 px-1">
+        <div className="flex flex-wrap gap-2 -mx-1 px-1">
           {achievements.map((item) => (
             <div
               key={item.value}
