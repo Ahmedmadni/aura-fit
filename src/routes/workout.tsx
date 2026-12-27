@@ -1,5 +1,5 @@
 import { createFileRoute, Link, useNavigate } from "@tanstack/react-router";
-import { useEffect, useMemo, useRef, useState } from "react";
+import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import {
   BookOpen,
   Volume2,
@@ -147,6 +147,12 @@ function WorkoutPlayer() {
     () => plan[0]?.suggestedLoadKg ?? plan[0]?.lastLoadKg ?? 0,
   );
   const [currentRir, setCurrentRir] = useState<number | null>(null);
+  // The ticking interval intentionally does not restart on load/effort edits.
+  // Keep the last committed inputs available to its completion callback.
+  const liveSetInputs = useRef({ currentReps, currentLoadKg, currentRir });
+  useLayoutEffect(() => {
+    liveSetInputs.current = { currentReps, currentLoadKg, currentRir };
+  }, [currentReps, currentLoadKg, currentRir]);
   const startedAt = useRef(Date.now());
   const runningBeforeSwap = useRef(true);
   const runningBeforeExit = useRef(true);
@@ -449,6 +455,7 @@ function WorkoutPlayer() {
 
 
   function saveCurrentSet() {
+    const { currentReps, currentLoadKg, currentRir } = liveSetInputs.current;
     setSetReps((all) => {
       const values = [...(all[current.exercise.id] ?? [])];
       values[setIdx - 1] = currentReps;
