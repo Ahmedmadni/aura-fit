@@ -108,3 +108,6 @@ jobs:
               exit 1
             fi
           done
+          # Use the same built preview, but a fresh guest-only Chrome profile.
+          # Real timer completion must capture load and RIR changes made mid-set.
+          node scripts/browser-live-set-inputs.mjs
