@@ -50,6 +50,9 @@ public final class OfflineActivity extends Activity {
     private WebView webView;
     private ValueCallback<Uri[]> fileChooser;
     private File pendingExport;
+    private final java.util.concurrent.atomic.AtomicBoolean jsonExportInProgress =
+        new java.util.concurrent.atomic.AtomicBoolean(false);
+    private static final int MAX_JSON_BYTES = 10 * 1024 * 1024;
     private File pendingArchive;
     private File archiveStaging;
     private FileOutputStream archiveOutput;
@@ -67,6 +70,7 @@ public final class OfflineActivity extends Activity {
                 candidate.getParentFile().equals(getCacheDir()) &&
                 candidate.getName().startsWith("aura_backup_") && candidate.isFile()) {
                 pendingExport = candidate;
+                jsonExportInProgress.set(true);
             }
         }
 
@@ -210,23 +214,35 @@ public final class OfflineActivity extends Activity {
      */
     private final class LocalBackupBridge {
         @JavascriptInterface
-        public void saveBackup(String jsonText) {
+        public boolean saveBackup(String jsonText) {
+            if (!jsonExportInProgress.compareAndSet(false, true)) return false;
+            File temp = null;
             try {
-                if (jsonText == null || jsonText.length() > 10 * 1024 * 1024) {
+                if (jsonText == null || jsonText.length() > MAX_JSON_BYTES) {
                     throw new IllegalArgumentException("Invalid backup size");
+                }
+                byte[] encoded = jsonText.getBytes(StandardCharsets.UTF_8);
+                // Restore validates byte length, not UTF-16 character count.
+                if (encoded.length > MAX_JSON_BYTES) {
+                    throw new IllegalArgumentException("Invalid backup byte size");
                 }
                 JSONObject parsed = new JSONObject(jsonText);
                 if (!"aura-fit-local-backup".equals(parsed.optString("format")) ||
                     parsed.optInt("version", -1) != 1) {
                     throw new IllegalArgumentException("Invalid backup format");
                 }
-                File temp = File.createTempFile("aura_backup_", ".json", getCacheDir());
+                temp = File.createTempFile("aura_backup_", ".json", getCacheDir());
                 try (FileOutputStream file = new FileOutputStream(temp)) {
-                    file.write(jsonText.getBytes(StandardCharsets.UTF_8));
+                    file.write(encoded);
                 }
+                final File prepared = temp;
                 runOnUiThread(() -> {
-                    if (pendingExport != null) pendingExport.delete();
-                    pendingExport = temp;
+                    if (webView == null) {
+                        prepared.delete();
+                        jsonExportInProgress.set(false);
+                        return;
+                    }
+                    pendingExport = prepared;
                     Intent save = new Intent(Intent.ACTION_CREATE_DOCUMENT);
                     save.addCategory(Intent.CATEGORY_OPENABLE);
                     save.setType("application/json");
@@ -236,11 +252,14 @@ public final class OfflineActivity extends Activity {
                         startActivityForResult(save, SAVE_BACKUP);
                     } catch (Exception error) {
                         clearPendingExport();
-                        showToast("تعذر فتح نافذة حفظ النسخة الاحتياطية.");
+                        reportJsonResult("failed", 0);
                     }
                 });
+                return true;
             } catch (Exception error) {
-                runOnUiThread(() -> showToast("تعذر تجهيز النسخة الاحتياطية."));
+                if (temp != null) temp.delete();
+                jsonExportInProgress.set(false);
+                return false;
             }
         }
 
@@ -389,6 +408,65 @@ public final class OfflineActivity extends Activity {
         });
     }
 
+    // The legacy JSON backup has the same verified-destination rule as the
+    // full archive. Keep I/O off the main thread and only signal saved after
+    // reopening precisely the document selected by the user.
+    private long writeVerifiedJsonBackup(File source, Uri destination) throws Exception {
+        long expected = source.length();
+        if (expected <= 0 || expected > MAX_JSON_BYTES)
+            throw new IllegalStateException("Unexpected JSON backup size");
+        MessageDigest written = MessageDigest.getInstance("SHA-256");
+        long bytesWritten = 0;
+        try (InputStream input = new FileInputStream(source);
+             OutputStream output = getContentResolver().openOutputStream(destination, "wt")) {
+            if (output == null) throw new IllegalStateException("No file output");
+            byte[] chunk = new byte[8192];
+            int count;
+            while ((count = input.read(chunk)) != -1) {
+                output.write(chunk, 0, count);
+                written.update(chunk, 0, count);
+                bytesWritten += count;
+            }
+            output.flush();
+        }
+        if (bytesWritten != expected)
+            throw new IllegalStateException("JSON backup source changed during export");
+        MessageDigest actual = MessageDigest.getInstance("SHA-256");
+        long bytesRead = 0;
+        try (InputStream input = getContentResolver().openInputStream(destination)) {
+            if (input == null) throw new IllegalStateException("No destination readback");
+            byte[] chunk = new byte[8192];
+            int count;
+            while ((count = input.read(chunk)) != -1) {
+                bytesRead += count;
+                if (bytesRead > expected)
+                    throw new IllegalStateException("Destination is larger than the JSON backup");
+                actual.update(chunk, 0, count);
+            }
+        }
+        if (bytesRead != expected || !matchingSha256(written.digest(), actual.digest()))
+            throw new IllegalStateException("JSON backup destination checksum mismatch");
+        return bytesWritten;
+    }
+
+    private void reportJsonResult(String status, long bytes) {
+        runOnUiThread(() -> {
+            jsonExportInProgress.set(false);
+            String safeStatus = "saved".equals(status) ? "saved" :
+                "cancelled".equals(status) ? "cancelled" : "failed";
+            if (webView != null) {
+                webView.evaluateJavascript(
+                    "window.dispatchEvent(new CustomEvent('aura-offline-json-save-result'," +
+                    "{detail:{status:'" + safeStatus + "',bytes:" + Math.max(0,bytes) + "}}));",
+                    null
+                );
+            }
+            showToast("saved".equals(safeStatus) ? "تم حفظ ملف JSON والتحقق من سلامته." :
+                "cancelled".equals(safeStatus) ? "أُلغي حفظ ملف JSON." :
+                "فشل التحقق من ملف JSON. لا تحذف التطبيق القديم.");
+        });
+    }
+
     private static boolean matchingSha256(byte[] first, byte[] second) {
         return MessageDigest.isEqual(first, second);
     }
@@ -494,25 +572,29 @@ public final class OfflineActivity extends Activity {
                 }, "AuraOfflineVerifiedArchiveSave").start();
             }
         } else if (requestCode == SAVE_BACKUP) {
-            boolean saved = false;
-            try {
-                if (resultCode == RESULT_OK && intent != null &&
-                    intent.getData() != null && pendingExport != null) {
-                    try (FileInputStream input = new FileInputStream(pendingExport);
-                         OutputStream output = getContentResolver().openOutputStream(intent.getData())) {
-                        if (output == null) throw new IllegalStateException("No file output");
-                        byte[] chunk = new byte[8192];
-                        int count;
-                        while ((count = input.read(chunk)) >= 0) output.write(chunk, 0, count);
+            final File completed = pendingExport;
+            pendingExport = null;
+            final Uri destination = resultCode == RESULT_OK && intent != null
+                ? intent.getData() : null;
+            if (resultCode != RESULT_OK) {
+                if (completed != null) completed.delete();
+                reportJsonResult("cancelled", 0);
+            } else if (completed == null || destination == null) {
+                if (completed != null) completed.delete();
+                reportJsonResult("failed", 0);
+            } else {
+                new Thread(() -> {
+                    long verifiedBytes = 0;
+                    try {
+                        verifiedBytes = writeVerifiedJsonBackup(completed, destination);
+                    } catch (Exception error) {
+                        // A provider can leave a partial file; do not report success.
+                    } finally {
+                        completed.delete();
                     }
-                    saved = true;
-                }
-            } catch (Exception error) {
-                showToast("فشل حفظ النسخة، حاول اختيار مكان آخر.");
-            } finally {
-                clearPendingExport();
+                    reportJsonResult(verifiedBytes > 0 ? "saved" : "failed", verifiedBytes);
+                }, "AuraOfflineVerifiedJsonSave").start();
             }
-            if (saved) showToast("تم حفظ ملف Aura Fit على الجهاز.");
         }
     }
 

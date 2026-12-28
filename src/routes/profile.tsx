@@ -97,6 +97,7 @@ function Profile() {
   const [cloudBusy, setCloudBusy] = useState(false);
   const [cloudMessage, setCloudMessage] = useState("");
   const [backupMessage, setBackupMessage] = useState("");
+  const [jsonExportBusy, setJsonExportBusy] = useState(false);
   const [offlineMotionCount, setOfflineMotionCount] = useState<number | null>(null);
   const [pendingBackup, setPendingBackup] = useState<{
     text: string;
@@ -104,6 +105,22 @@ function Profile() {
     fileName: string;
   } | null>(null);
   const backupInputRef = useRef<HTMLInputElement>(null);
+
+  useEffect(() => {
+    const onJsonResult = (event: Event) => {
+      const detail = (event as CustomEvent<{ status?: string; bytes?: number }>).detail;
+      setJsonExportBusy(false);
+      if (detail?.status === "saved" && typeof detail.bytes === "number" && detail.bytes > 0) {
+        setBackupMessage("تم حفظ ملف JSON والتحقق من سلامته. لا يحتوي فيديوهات التمارين المحلية.");
+      } else if (detail?.status === "cancelled") {
+        setBackupMessage("أُلغي حفظ ملف JSON؛ لم تُنشأ نسخة احتياطية مؤكدة.");
+      } else {
+        setBackupMessage("فشل التحقق من ملف JSON. قد تكون الوجهة ناقصة؛ لا تحذف التطبيق القديم.");
+      }
+    };
+    window.addEventListener("aura-offline-json-save-result", onJsonResult);
+    return () => window.removeEventListener("aura-offline-json-save-result", onJsonResult);
+  }, []);
 
   useEffect(() => {
     let active = true;
@@ -280,18 +297,22 @@ function Profile() {
   }
 
   function handleBackupExport() {
+    if (jsonExportBusy) return;
     try {
       const text = serializeLocalBackup();
       const native = window as Window & {
         __AURA_EMBEDDED_ANDROID__?: boolean;
-        AuraLocalBackup?: { saveBackup: (content: string) => void };
+        AuraLocalBackup?: { saveBackup: (content: string) => boolean };
       };
       if (native.__AURA_EMBEDDED_ANDROID__) {
         if (!native.AuraLocalBackup?.saveBackup) {
           throw new Error("واجهة حفظ ملفات Android غير متاحة.");
         }
-        native.AuraLocalBackup.saveBackup(text);
-        setBackupMessage("اختر مكان حفظ ملف JSON في نافذة Android. بعد الحفظ افتح الملف للتحقق منه. هذا الملف لا يحتوي فيديوهاتك المحلية.");
+        if (!native.AuraLocalBackup.saveBackup(text)) {
+          throw new Error("تعذر تجهيز ملف JSON أو أن حفظًا آخر جارٍ. تحقق من حجم الملف وحاول مرة أخرى.");
+        }
+        setJsonExportBusy(true);
+        setBackupMessage("اختر مكان حفظ ملف JSON في نافذة Android. انتظر التحقق من سلامة الملف؛ لا يحتوي فيديوهاتك المحلية.");
         return;
       }
       const blob = new Blob([text], { type: "application/json" });
@@ -685,7 +706,10 @@ function Profile() {
           <div className="mt-4 grid grid-cols-2 gap-2">
             <button
               type="button"
+              data-testid="json-backup-export"
               onClick={handleBackupExport}
+              disabled={jsonExportBusy}
+              aria-busy={jsonExportBusy}
               className="flex items-center justify-center gap-2 rounded-xl bg-primary px-3 py-3 text-xs font-black text-primary-foreground"
             >
               <Download className="size-3.5" />
