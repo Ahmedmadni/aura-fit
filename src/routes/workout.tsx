@@ -1012,7 +1012,7 @@ function WorkoutPlayer() {
                 setRunning((r) => !r);
               }}
               className="size-10 rounded-full bg-primary text-primary-foreground grid place-items-center"
-              aria-label="إيقاف مؤقت"
+              aria-label={running ? "إيقاف مؤقت" : "متابعة الجلسة"}
               type="button"
             >
               {running ? "⏸" : "▶"}
