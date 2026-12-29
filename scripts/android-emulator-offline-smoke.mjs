@@ -555,6 +555,59 @@ async function run() {
       "imported GIF restored and decoded after SAF archive roundtrip",80,200);
     console.log("PASS: Android SAF complete export -> ACTION_OPEN_DOCUMENT -> SHA256 verify -> explicit restore preserved training and restored playable IndexedDB GIF.");
 
+    // Legacy JSON export is an independent, user-visible backup option.
+    // Exercise its real native picker, cancellation and verified write.
+    await cdp.js("location.hash='#/profile';true");
+    await waitFor(async()=>await cdp.js(
+      "Boolean(document.querySelector('[data-testid=json-backup-export]'))"),
+      "JSON backup button ready in installed Android WebView");
+    async function startJsonExport() {
+      const clicked = await cdp.js("(() => {const b=document.querySelector('[data-testid=json-backup-export]');"+
+        "window.__auraJsonOutcome=null;"+
+        "window.addEventListener('aura-offline-json-save-result',e=>{window.__auraJsonOutcome=e.detail},{once:true});"+
+        "if(!b||b.disabled)return false;b.click();return true})()");
+      assert(clicked,"JSON backup button failed to open");
+      await waitFor(() => /topResumedActivity=.*[Dd]ocuments[Uu][Ii]|mResumedActivity.*[Dd]ocuments[Uu][Ii]|[Rr]esumed.*[Dd]ocuments[Uu][Ii]/.test(
+        adb("shell","dumpsys","activity","activities")),
+        "legacy JSON Android DocumentsUI save picker",85,200);
+      const file="/sdcard/aura-json-save-picker.xml";
+      let control=null;
+      await waitFor(()=>{
+        const activity=adb("shell","dumpsys","activity","activities");
+        if (!/topResumedActivity=.*[Dd]ocuments[Uu][Ii]|mResumedActivity.*[Dd]ocuments[Uu][Ii]|[Rr]esumed.*[Dd]ocuments[Uu][Ii]/.test(activity)) return false;
+        adb("shell","rm","-f",file);
+        adb("shell","uiautomator","dump",file);
+        const nodes=parsePickerNodes(adb("shell","cat",file));
+        const names=nodes.filter(n=>isDocumentsUiNode(n) && n.resource==="android:id/title"
+          && n.className==="android.widget.EditText" && /^aura-fit-backup-\d{4}-\d{2}-\d{2}\.json$/.test(n.text));
+        control=nodes.find(n=>isDocumentsUiNode(n) &&
+          /^(?:save|create|حفظ|إنشاء)$/i.test(n.text||n.description));
+        return names.length===1 && !!control;
+      },"fresh native JSON Save control and generated filename",5,300);
+      assert(await cdp.js("document.querySelector('[data-testid=json-backup-export]').disabled && window.__auraJsonOutcome===null"),
+        "Legacy JSON must not report success while save dialog is open");
+      return control.bounds;
+    }
+    await startJsonExport();
+    adb("shell","input","keyevent","4");
+    await waitFor(async()=>{
+      const result=await cdp.js("window.__auraJsonOutcome");
+      return result?.status==="cancelled" && result.bytes===0;
+    },"legacy JSON save cancelled without verified backup",60,200);
+    await waitFor(async()=>await cdp.js(
+      "!document.querySelector('[data-testid=json-backup-export]').disabled && document.body.innerText.includes('أُلغي حفظ ملف JSON')"),
+      "legacy JSON cancellation visibly reported",60,200);
+    const jsonBounds=await startJsonExport();
+    adb("shell","input","tap",String(Math.floor((jsonBounds[0]+jsonBounds[2])/2)),
+      String(Math.floor((jsonBounds[1]+jsonBounds[3])/2)));
+    await waitFor(async()=>{
+      const outcome=await cdp.js("window.__auraJsonOutcome");
+      return outcome?.status==="saved" && outcome.bytes>0;
+    },"legacy JSON save verified actual destination digest and byte length",100,200);
+    await waitFor(async()=>await cdp.js("document.body.innerText.includes('تم حفظ ملف JSON والتحقق من سلامته')"),
+      "legacy JSON native verified save visibly reported",60,200);
+    console.log("PASS: independent legacy JSON SAF cancellation and verified destination readback.");
+
     console.log("ANDROID OFFLINE EMULATOR PASS: first-run offline WebView, decoded GIF/SVG, "+
       "local navigation, Android persistence after restart, local exercise Blob playback.");
   } finally {
