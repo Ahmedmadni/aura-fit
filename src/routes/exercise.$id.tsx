@@ -418,6 +418,8 @@ function ExerciseDetail() {
                             <img
                               src={frame}
                               alt={"إطار " + (index + 1) + " لتمرين " + exercise.latin}
+                              loading="lazy"
+                              decoding="async"
                               className="aspect-square size-full object-contain"
                             />
                             <p className="mt-1 text-center text-[9px] font-medium text-primary">
