@@ -116,7 +116,7 @@ function ExerciseLibrary() {
             }}
             type="text"
             placeholder="ابحث باسم التمرين أو العضلة أو المعدة..."
-            className="w-full bg-surface border border-border rounded-2xl pr-11 pl-4 py-3.5 text-sm focus:outline-none focus:border-primary transition-colors"
+            className="w-full bg-surface border border-border rounded-2xl pr-11 pl-4 py-3.5 text-sm focus:border-primary transition-colors"
           />
         </div>
       </div>
